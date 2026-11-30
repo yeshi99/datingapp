@@ -15,7 +15,9 @@
 ## 一、后端接口清单（前端调用的全部 URL）
 
 > Base URL：`https://api.example-dating.com/v1/`（在 `data/api/ApiConfig.kt` 中替换为真实地址）
-> 统一约定：响应包装 `{ code, message, data }`，`code == 0` 为成功；鉴权头 `Authorization: Bearer <token>`
+> 统一约定：响应包装 `{ code, message, data }`，`code == 0` 为成功；鉴权头 `Authorization: JWT <token>`
+> （当前后端 SIMPLE_JWT 配置为 `AUTH_HEADER_TYPES = ('JWT',)`；若后端改回默认 `Bearer`，App 只需把
+> `ApiConfig.AUTH_HEADER_PREFIX` 改成 `"Bearer"`，无需改其他代码）
 
 ### 0. 注册 / 登录（鉴权，Django DRF 实现）
 

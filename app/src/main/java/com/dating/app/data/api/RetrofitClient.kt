@@ -12,6 +12,13 @@ object ApiConfig {
     const val BASE_URL = "https://api.example-dating.com/v1/"
 
     // 本机模拟器联调可用：http://10.0.2.2:8080/v1/
+
+    /**
+     * Authorization 头的前缀，需与后端 SIMPLE_JWT.AUTH_HEADER_TYPES 一致：
+     *  - 后端配了 AUTH_HEADER_TYPES = ('JWT',)  → 这里用 "JWT"
+     *  - 后端用默认值 ('Bearer',)               → 这里用 "Bearer"（业界标准，推荐）
+     */
+    const val AUTH_HEADER_PREFIX = "JWT"
 }
 
 object RetrofitClient {
@@ -24,7 +31,10 @@ object RetrofitClient {
                 val builder = chain.request().newBuilder()
                 // 已登录才携带鉴权头；未登录的 /auth/* 请求直接放行
                 if (TokenStore.token.isNotBlank()) {
-                    builder.addHeader("Authorization", "Bearer ${TokenStore.token}")
+                    builder.addHeader(
+                        "Authorization",
+                        "${ApiConfig.AUTH_HEADER_PREFIX} ${TokenStore.token}"
+                    )
                 }
                 chain.proceed(builder.build())
             }
