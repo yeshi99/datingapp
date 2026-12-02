@@ -63,10 +63,8 @@ fun AppScaffold() {
     val currentRoute = backStackEntry?.destination?.route
 
     // 登录页与聊天详情页隐藏底部导航
-    val showBottomBar = currentRoute !in setOf(
-        "login",
-        "chat/{conversationId}/{peerName}"
-    )
+    // 注意：currentRoute 是「实际路由」(如 chat/123/张三)，不能用带占位符的模板字符串匹配
+    val showBottomBar = currentRoute != "login" && currentRoute?.startsWith("chat/") != true
 
     Scaffold(
         bottomBar = {
@@ -76,10 +74,13 @@ fun AppScaffold() {
                         NavigationBarItem(
                             selected = currentRoute == item.route,
                             onClick = {
-                                navController.navigate(item.route) {
-                                    popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
+                                if (currentRoute != item.route) {
+                                    navController.navigate(item.route) {
+                                        // 不从 graph.startDestinationId 取（它在"登录后"仍是 login，
+                                        // 会导致 popUpTo 行为异常）。直接弹回当前 tab 栈底即可。
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 }
                             },
                             icon = { Icon(item.icon(), contentDescription = item.label) },
