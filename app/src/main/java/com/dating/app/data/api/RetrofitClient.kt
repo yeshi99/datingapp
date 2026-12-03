@@ -33,17 +33,14 @@ object RetrofitClient {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            // ① 401 兜底（放在最外层）：下面鉴权拦截器已尝试过两种前缀，
-            //    到这里仍是 401 才说明 token 真的失效，清除登录态
-            .addInterceptor { chain ->
-                val response = chain.proceed(chain.request())
-                if (response.code == 401 && TokenStore.isLogin) {
-                    Log.e(TAG, "FINAL 401 → clear token")
-                    TokenStore.clear()
-                }
-                response
-            }
-            // ② 鉴权头拦截器：按配置前缀发送；若 401 自动改用另一种前缀重试一次
+            // 鉴权头拦截器：按配置前缀发送；若 401 自动改用另一种前缀重试一次。
+            //
+            // ⚠️ 重要：这里【不要】在 401 时清除 token！
+            // 原因：第一次 401 可能只是「前缀/后端配置」问题，若此时清掉 token，
+            // 后续所有请求都会变成「无 Authorization 头」，后端统一返回
+            // "Authentication credentials were not provided."，
+            // 反而掩盖了第一次的真实错误，形成难以排查的恶性循环。
+            // token 失效的处理交给业务层（登录页）根据用户主动操作决定。
             .addInterceptor { chain ->
                 val request = chain.request()
                 val token = TokenStore.token
@@ -54,23 +51,43 @@ object RetrofitClient {
                     val path = request.url.encodedPath
                     val prefix = ApiConfig.AUTH_HEADER_PREFIX
                     val first = request.newBuilder()
-                        .header("Authorization", "$prefix $token").build()
-                    Log.d(TAG, "AUTH[$prefix] token=${token.take(12)}... → ${request.method} $path")
-                    val response = chain.proceed(first)
+                        .header("Authorization", "$prefix $token")
+                        .build()
+                    Log.d(TAG, "AUTH[$prefix] token=${token.take(12)}… → ${request.method} $path")
+                    val resp1 = chain.proceed(first)
 
-                    if (response.code == 401) {
-                        // 前缀不匹配时 DRF 返回 401 "credentials were not provided"，
-                        // 自动换另一种前缀重试，避免来回改配置
-                        response.close()
-                        val alternate = if (prefix.equals("JWT", true)) "Bearer" else "JWT"
-                        val retry = request.newBuilder()
-                            .header("Authorization", "$alternate $token").build()
-                        Log.w(TAG, "401 with $prefix → retry with $alternate → $path")
-                        val retryResp = chain.proceed(retry)
-                        Log.d(TAG, "retry result: ${retryResp.code}")
-                        retryResp
+                    if (resp1.code != 401) {
+                        Log.d(TAG, "result ${resp1.code} ← ${request.method} $path")
+                        resp1
                     } else {
-                        response
+                        // 读取 401 响应体（peek 不消耗 body），区分两种 401：
+                        //  a) "credentials were not provided" → 前缀没被 DRF 识别 → 换前缀重试
+                        //  b) "Token is invalid or expired" 等 → 前缀对、token 真有问题 → 直接返回真实错误
+                        // 旧逻辑无条件换成 Bearer 重试，会把 (b) 的真实错误覆盖成 (a) 的假象，导致误判。
+                        val errBody = try {
+                            resp1.peekBody(8192).string()
+                        } catch (e: Exception) {
+                            ""
+                        }
+                        val prefixNotRecognized =
+                            errBody.contains("credentials were not provided", ignoreCase = true)
+                        Log.w(TAG, "401 body=$errBody (prefixNotRecognized=$prefixNotRecognized)")
+
+                        if (!prefixNotRecognized) {
+                            // 真实错误（token 无效/过期等），原样返回给用户排查
+                            Log.e(TAG, "REAL 401 → keep original response → $path")
+                            resp1
+                        } else {
+                            val alternate = if (prefix.equals("JWT", true)) "Bearer" else "JWT"
+                            Log.w(TAG, "401 with $prefix → retry with $alternate → $path")
+                            resp1.close()
+                            val retry = request.newBuilder()
+                                .header("Authorization", "$alternate $token")
+                                .build()
+                            val resp2 = chain.proceed(retry)
+                            Log.d(TAG, "retry($alternate) result: ${resp2.code} ← $path")
+                            resp2
+                        }
                     }
                 }
             }
