@@ -43,6 +43,8 @@
 
 **错误码约定**：
 - `401`：登录密码错误 / 已登录请求 token 失效
+  - `{"detail":"User not found","code":"user_not_found"}`：JWT 已成功解析，但 token 里的 `user_id` 在用户表查不到。常见原因是**后端切换了用户模型、重建了数据库、或 App 存了旧 token**。App 收到此错误会自动清除登录态并回到登录页，重新登录即可拿到新 token。
+  - `{"detail":"Token is invalid or expired","code":"token_not_valid"}`：token 无效或过期，App 同样自动回登录页。
 - `409`：注册时账号已存在
 - `400`：DRF 字段校验失败（App 解析 error body 显示具体字段错误）
 

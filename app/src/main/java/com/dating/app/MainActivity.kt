@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -58,6 +59,16 @@ private val bottomItems = listOf(
 
 @Composable
 fun AppScaffold() {
+    // 可观察登录态：TokenStore.clear() 后自动变为 false，界面立即回登录页
+    val isLoggedIn by TokenStore.loginState.collectAsState()
+
+    if (!isLoggedIn) {
+        LoginScreen(onLoginSuccess = {
+            // TokenStore.save() 已把 loginState 更新为 true，Compose 会自动切换到主界面
+        })
+        return
+    }
+
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -93,18 +104,10 @@ fun AppScaffold() {
     ) { padding ->
         NavHost(
             navController = navController,
-            // 已登录直接进主界面，未登录先进登录页
-            startDestination = if (TokenStore.isLogin) "discover" else "login",
+            // 已登录才进入主 NavHost；未登录由上面的 LoginScreen 全屏处理
+            startDestination = "discover",
             modifier = Modifier.padding(padding)
         ) {
-            // 注册 / 登录（登录成功后进入主界面，并清掉登录页路由）
-            composable("login") {
-                LoginScreen(onLoginSuccess = {
-                    navController.navigate("discover") {
-                        popUpTo("login") { inclusive = true }
-                    }
-                })
-            }
             // 功能 3：查询用户
             composable("discover") {
                 SearchScreen(onOpenUser = { userId ->

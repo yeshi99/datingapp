@@ -29,6 +29,15 @@ object RetrofitClient {
 
     private const val TAG = "DATING_AUTH"
 
+    /** 明确的 token 失效错误：这些错误出现时必须清登录态，UI 才能回登录页 */
+    private fun isInvalidTokenError(body: String): Boolean {
+        val b = body.lowercase()
+        return b.contains("token_not_valid") ||
+            b.contains("token is invalid or expired") ||
+            b.contains("user_not_found") ||
+            b.contains("user not found")
+    }
+
     private val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -74,7 +83,12 @@ object RetrofitClient {
                         Log.w(TAG, "401 body=$errBody (prefixNotRecognized=$prefixNotRecognized)")
 
                         if (!prefixNotRecognized) {
-                            // 真实错误（token 无效/过期等），原样返回给用户排查
+                            // 真实错误：token 无效/过期/user_not_found 等。
+                            // 这些错误说明 token 已彻底失效，必须清登录态，UI 才能回登录页重新拿 token。
+                            if (isInvalidTokenError(errBody)) {
+                                Log.w(TAG, "INVALID_TOKEN → clear login state → $path")
+                                TokenStore.clear()
+                            }
                             Log.e(TAG, "REAL 401 → keep original response → $path")
                             resp1
                         } else {
@@ -85,6 +99,17 @@ object RetrofitClient {
                                 .header("Authorization", "$alternate $token")
                                 .build()
                             val resp2 = chain.proceed(retry)
+                            if (resp2.code == 401) {
+                                val retryBody = try {
+                                    resp2.peekBody(8192).string()
+                                } catch (e: Exception) {
+                                    ""
+                                }
+                                if (isInvalidTokenError(retryBody)) {
+                                    Log.w(TAG, "INVALID_TOKEN on retry → clear login state → $path")
+                                    TokenStore.clear()
+                                }
+                            }
                             Log.d(TAG, "retry($alternate) result: ${resp2.code} ← $path")
                             resp2
                         }
