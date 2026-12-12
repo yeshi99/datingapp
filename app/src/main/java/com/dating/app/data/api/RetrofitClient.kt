@@ -2,6 +2,7 @@ package com.dating.app.data.api
 
 import android.util.Log
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -29,52 +30,42 @@ object RetrofitClient {
 
     private const val TAG = "DATING_AUTH"
 
-    /** 明确的 token 失效错误：这些错误出现时必须清登录态，UI 才能回登录页 */
-    private fun isInvalidTokenError(body: String): Boolean {
-        val b = body.lowercase()
-        return b.contains("token_not_valid") ||
-            b.contains("token is invalid or expired") ||
-            b.contains("user_not_found") ||
-            b.contains("user not found")
-    }
-
     private val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            // 鉴权头拦截器：按配置前缀发送；若 401 自动改用另一种前缀重试一次。
-            //
-            // ⚠️ 重要：这里【不要】在 401 时清除 token！
-            // 原因：第一次 401 可能只是「前缀/后端配置」问题，若此时清掉 token，
-            // 后续所有请求都会变成「无 Authorization 头」，后端统一返回
-            // "Authentication credentials were not provided."，
-            // 反而掩盖了第一次的真实错误，形成难以排查的恶性循环。
-            // token 失效的处理交给业务层（登录页）根据用户主动操作决定。
+            // 鉴权拦截器：
+            //  1) 有 token 时按配置前缀加 Authorization 头；
+            //  2) 若 401 明确是「前缀没被识别」（credentials were not provided），换另一种前缀重试一次，
+            //     兼容后端 JWT/Bearer 配置差异；
+            //  3) 关键修复：业务接口只要最终仍是 401，就无条件清除登录态 → Compose 自动回登录页。
+            //     不再依赖错误文案白名单匹配，避免后端返回其它文案/HTML 401 时卡在主界面。
             .addInterceptor { chain ->
                 val request = chain.request()
+                val path = request.url.encodedPath
+
+                // 登录/注册/短信等鉴权接口的 401 属于业务错误（如密码错误），
+                // 不能清除登录态，也不做前缀重试。
+                val isAuthEndpoint = path.contains("/auth/")
+
                 val token = TokenStore.token
                 if (token.isBlank()) {
-                    Log.w(TAG, "NO_TOKEN → ${request.method} ${request.url.encodedPath}")
+                    Log.w(TAG, "NO_TOKEN → ${request.method} $path")
                     chain.proceed(request)
                 } else {
-                    val path = request.url.encodedPath
                     val prefix = ApiConfig.AUTH_HEADER_PREFIX
                     val first = request.newBuilder()
                         .header("Authorization", "$prefix $token")
                         .build()
                     Log.d(TAG, "AUTH[$prefix] token=${token.take(12)}… → ${request.method} $path")
-                    val resp1 = chain.proceed(first)
 
-                    if (resp1.code != 401) {
-                        Log.d(TAG, "result ${resp1.code} ← ${request.method} $path")
-                        resp1
-                    } else {
-                        // 读取 401 响应体（peek 不消耗 body），区分两种 401：
-                        //  a) "credentials were not provided" → 前缀没被 DRF 识别 → 换前缀重试
-                        //  b) "Token is invalid or expired" 等 → 前缀对、token 真有问题 → 直接返回真实错误
-                        // 旧逻辑无条件换成 Bearer 重试，会把 (b) 的真实错误覆盖成 (a) 的假象，导致误判。
+                    var resp: Response = chain.proceed(first)
+
+                    if (resp.code == 401 && !isAuthEndpoint) {
+                        // 读取 401 响应体（peek 不消耗 body），只有「前缀没被识别」才换前缀重试；
+                        // 其余情况（token 无效/过期/user_not_found/未知文案/网关 HTML）直接视为 token 失效。
                         val errBody = try {
-                            resp1.peekBody(8192).string()
+                            resp.peekBody(8192).string()
                         } catch (e: Exception) {
                             ""
                         }
@@ -82,38 +73,27 @@ object RetrofitClient {
                             errBody.contains("credentials were not provided", ignoreCase = true)
                         Log.w(TAG, "401 body=$errBody (prefixNotRecognized=$prefixNotRecognized)")
 
-                        if (!prefixNotRecognized) {
-                            // 真实错误：token 无效/过期/user_not_found 等。
-                            // 这些错误说明 token 已彻底失效，必须清登录态，UI 才能回登录页重新拿 token。
-                            if (isInvalidTokenError(errBody)) {
-                                Log.w(TAG, "INVALID_TOKEN → clear login state → $path")
-                                TokenStore.clear()
-                            }
-                            Log.e(TAG, "REAL 401 → keep original response → $path")
-                            resp1
-                        } else {
+                        if (prefixNotRecognized) {
                             val alternate = if (prefix.equals("JWT", true)) "Bearer" else "JWT"
                             Log.w(TAG, "401 with $prefix → retry with $alternate → $path")
-                            resp1.close()
+                            resp.close()
                             val retry = request.newBuilder()
                                 .header("Authorization", "$alternate $token")
                                 .build()
-                            val resp2 = chain.proceed(retry)
-                            if (resp2.code == 401) {
-                                val retryBody = try {
-                                    resp2.peekBody(8192).string()
-                                } catch (e: Exception) {
-                                    ""
-                                }
-                                if (isInvalidTokenError(retryBody)) {
-                                    Log.w(TAG, "INVALID_TOKEN on retry → clear login state → $path")
-                                    TokenStore.clear()
-                                }
-                            }
-                            Log.d(TAG, "retry($alternate) result: ${resp2.code} ← $path")
-                            resp2
+                            resp = chain.proceed(retry)
+                            Log.d(TAG, "retry($alternate) result: ${resp.code} ← $path")
                         }
                     }
+
+                    // 无论首次还是重试，业务接口最终仍是 401 → token 已失效，清除登录态。
+                    // TokenStore.clear() 会把 loginState 置为 false，MainActivity 立即重组回登录页。
+                    if (resp.code == 401 && !isAuthEndpoint) {
+                        Log.w(TAG, "INVALID_TOKEN → clear login state → back to login → $path")
+                        TokenStore.clear()
+                    }
+
+                    Log.d(TAG, "result ${resp.code} ← ${request.method} $path")
+                    resp
                 }
             }
             .addInterceptor(HttpLoggingInterceptor().apply {
