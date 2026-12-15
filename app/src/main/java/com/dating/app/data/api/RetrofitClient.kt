@@ -11,8 +11,8 @@ import java.util.concurrent.TimeUnit
 /** 后端配置：联调时替换成真实地址即可 */
 object ApiConfig {
     // TODO: 换成你的后端地址，结尾必须带 "/"
-    const val BASE_URL = "https://api.example-dating.com/v1/"
-
+    //const val BASE_URL = "https://api.example-dating.com/v1/"
+    const val BASE_URL = "http://10.0.2.2:8000/v1/"
     // 本机模拟器联调可用：http://10.0.2.2:8080/v1/
 
     /**
