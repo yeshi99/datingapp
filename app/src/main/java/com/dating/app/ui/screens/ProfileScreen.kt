@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.*
@@ -37,13 +38,16 @@ import com.dating.app.data.model.User
 @Composable
 fun ProfileScreen(
     userId: Long?,                        // null 表示"我的资料"
-    onChatWithPeer: (Long) -> Unit        // 点击"打招呼"→ 进入聊天
+    onChatWithPeer: (Long) -> Unit,       // 点击"打招呼"→ 进入聊天
+    onEditProfile: (() -> Unit)? = null,  // 仅"我的资料"显示编辑入口
+    refreshKey: Int = 0                   // 变化时重新拉取（编辑资料保存后刷新）
 ) {
     var user by remember { mutableStateOf<User?>(null) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(userId) {
+    LaunchedEffect(userId, refreshKey) {
+        loading = true
         try {
             val resp = if (userId == null) RetrofitClient.api.getMe()
                        else RetrofitClient.api.getUser(userId)
@@ -68,13 +72,18 @@ fun ProfileScreen(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.align(Alignment.Center)
             )
-            user != null -> ProfileContent(user!!, userId != null, onChatWithPeer)
+            user != null -> ProfileContent(user!!, userId != null, onChatWithPeer, onEditProfile)
         }
     }
 }
 
 @Composable
-private fun ProfileContent(user: User, isOther: Boolean, onChatWithPeer: (Long) -> Unit) {
+private fun ProfileContent(
+    user: User,
+    isOther: Boolean,
+    onChatWithPeer: (Long) -> Unit,
+    onEditProfile: (() -> Unit)? = null
+) {
     Column(
         Modifier
             .fillMaxSize()
@@ -173,6 +182,16 @@ private fun ProfileContent(user: User, isOther: Boolean, onChatWithPeer: (Long) 
                     Icon(Icons.Default.Chat, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("打个招呼")
+                }
+            } else if (onEditProfile != null) {
+                // "我的资料"显示编辑入口
+                Button(
+                    onClick = onEditProfile,
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("编辑资料")
                 }
             }
         }

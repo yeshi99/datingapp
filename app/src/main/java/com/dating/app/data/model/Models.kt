@@ -72,6 +72,22 @@ data class AuthResponse(
     val nickname: String? = null
 )
 
+/**
+ * 更新我的资料请求体：PATCH /users/me/
+ * 字段与 GET /users/me/ 返回的 User 对齐，采用部分更新（只传修改过的字段）。
+ * gender 约定为 M=男 / F=女（与注册接口 /auth/register/ 一致）；
+ * 若后端期望 MALE/FEMALE，只需在 EditProfileScreen 的 genderValue() 调整即可。
+ */
+data class UpdateProfileRequest(
+    val nickname: String? = null,
+    val gender: String? = null,
+    val age: Int? = null,
+    val city: String? = null,
+    val bio: String? = null,
+    val job: String? = null,
+    val tags: List<String>? = null
+)
+
 /** 通用响应包装（后端统一格式） */
 data class ApiResponse<T>(
     val code: Int,

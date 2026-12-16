@@ -15,6 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavType
@@ -28,6 +30,7 @@ import com.dating.app.data.api.RetrofitClient
 import com.dating.app.data.api.TokenStore
 import com.dating.app.ui.screens.ChatScreen
 import com.dating.app.ui.screens.ConversationListScreen
+import com.dating.app.ui.screens.EditProfileScreen
 import com.dating.app.ui.screens.LoginScreen
 import com.dating.app.ui.screens.PhotosScreen
 import com.dating.app.ui.screens.ProfileScreen
@@ -73,9 +76,14 @@ fun AppScaffold() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
-    // 登录页与聊天详情页隐藏底部导航
+    // 编辑资料保存成功后 +1，触发"我的资料"页重新拉取
+    var profileRefreshKey by remember { mutableStateOf(0) }
+
+    // 登录页、聊天详情页、编辑资料页隐藏底部导航
     // 注意：currentRoute 是「实际路由」(如 chat/123/张三)，不能用带占位符的模板字符串匹配
-    val showBottomBar = currentRoute != "login" && currentRoute?.startsWith("chat/") != true
+    val showBottomBar = currentRoute != "login" &&
+        currentRoute?.startsWith("chat/") != true &&
+        currentRoute != "edit_profile"
 
     Scaffold(
         bottomBar = {
@@ -116,7 +124,22 @@ fun AppScaffold() {
             }
             // 功能 2：我的资料
             composable("profile_me") {
-                ProfileScreen(userId = null, onChatWithPeer = { /* 自己不能跟自己聊 */ })
+                ProfileScreen(
+                    userId = null,
+                    onChatWithPeer = { /* 自己不能跟自己聊 */ },
+                    onEditProfile = { navController.navigate("edit_profile") },
+                    refreshKey = profileRefreshKey
+                )
+            }
+            // 填写/编辑我的资料
+            composable("edit_profile") {
+                EditProfileScreen(
+                    onBack = { navController.popBackStack() },
+                    onSaved = {
+                        profileRefreshKey++
+                        navController.popBackStack()
+                    }
+                )
             }
             // 功能 1：照片管理
             composable("photos") {

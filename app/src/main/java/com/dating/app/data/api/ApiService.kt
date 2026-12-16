@@ -8,6 +8,7 @@ import com.dating.app.data.model.PageData
 import com.dating.app.data.model.PayOrder
 import com.dating.app.data.model.Photo
 import com.dating.app.data.model.SendMessageResponse
+import com.dating.app.data.model.UpdateProfileRequest
 import com.dating.app.data.model.User
 import okhttp3.MultipartBody
 import retrofit2.Response
@@ -15,6 +16,7 @@ import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Multipart
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
@@ -100,6 +102,16 @@ interface ApiService {
     @GET("users/{userId}/")
     suspend fun getUser(
         @Path("userId") userId: Long
+    ): Response<ApiResponse<User>>
+
+    /**
+     * 更新我的资料（填写/编辑资料）：PATCH /users/me/
+     * body: {"nickname","gender","age","city","bio","job","tags"}，部分更新。
+     * gender 用 M/F，与注册接口一致；后端需在 users/me/ 路由支持 PATCH 方法。
+     */
+    @PATCH("users/me/")
+    suspend fun updateMe(
+        @Body body: UpdateProfileRequest
     ): Response<ApiResponse<User>>
 
     // ==================== 3. 查询/搜索用户 ====================
