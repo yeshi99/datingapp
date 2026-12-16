@@ -67,11 +67,21 @@ fun ProfileScreen(
     Box(Modifier.fillMaxSize()) {
         when {
             loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            errorMsg != null -> Text(
-                errorMsg!!,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.align(Alignment.Center)
-            )
+            errorMsg != null -> Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(errorMsg!!, color = MaterialTheme.colorScheme.error)
+                // 即使资料加载失败（如后端返回格式不符），也保留编辑入口，避免完全无法填写资料
+                if (userId == null && onEditProfile != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = onEditProfile) {
+                        Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("编辑资料")
+                    }
+                }
+            }
             user != null -> ProfileContent(user!!, userId != null, onChatWithPeer, onEditProfile)
         }
     }
@@ -89,6 +99,19 @@ private fun ProfileContent(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
+        // "我的资料"：编辑入口放在页面顶部，避免埋在底部需要滚动才看得到
+        if (!isOther && onEditProfile != null) {
+            Button(
+                onClick = onEditProfile,
+                modifier = Modifier.fillMaxWidth().height(44.dp)
+            ) {
+                Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("编辑资料")
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
         // 照片墙（接口同时下发 photos 列表）
         if (!user.photos.isNullOrEmpty()) {
             LazyVerticalGrid(
@@ -182,16 +205,6 @@ private fun ProfileContent(
                     Icon(Icons.Default.Chat, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("打个招呼")
-                }
-            } else if (onEditProfile != null) {
-                // "我的资料"显示编辑入口
-                Button(
-                    onClick = onEditProfile,
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("编辑资料")
                 }
             }
         }
