@@ -2,8 +2,8 @@ package com.dating.app.ui.screens
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -69,9 +69,9 @@ fun PhotosScreen() {
         }
     }
 
-    // 系统相册选图（Photo Picker，无需运行时权限）
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
+    // 系统文件选择器：可浏览"下载/此设备/相册"等所有来源，相册为空时也能选到文件
+    val pickImage = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
             uploading = true
@@ -102,7 +102,7 @@ fun PhotosScreen() {
             if (loading || uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             Spacer(Modifier.weight(1f))
             Button(onClick = {
-                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                pickImage.launch("image/*")
             }) {
                 Icon(Icons.Default.AddAPhoto, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -157,16 +157,33 @@ fun PhotosScreen() {
     }
 }
 
-/** 把相册里的 Uri 拷贝为临时文件，并包装成 multipart 上传体 */
+/** 把选择器返回的 Uri 拷贝为临时文件，并包装成 multipart 上传体 */
 private suspend fun uriToMultipart(context: Context, uri: Uri): MultipartBody.Part? =
     withContext(Dispatchers.IO) {
         try {
-            val tmp = File.createTempFile("upload_", ".jpg", context.cacheDir)
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            val resolver = context.contentResolver
+            // 读取真实文件名与 MIME 类型（选择器可能来自相册或文件系统）
+            var displayName = "photo.jpg"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) c.getString(idx)?.let { if (it.isNotBlank()) displayName = it }
+                }
+            }
+            val mime = resolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
+            // 按原始扩展名建临时文件，避免 PNG 等被误当 JPEG
+            val ext = when {
+                mime.contains("png") -> ".png"
+                mime.contains("webp") -> ".webp"
+                mime.contains("gif") -> ".gif"
+                else -> ".jpg"
+            }
+            val tmp = File.createTempFile("upload_", ext, context.cacheDir)
+            resolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tmp).use { output -> input.copyTo(output) }
             } ?: return@withContext null
-            val body = tmp.asRequestBody("image/jpeg".toMediaTypeOrNull())
-            MultipartBody.Part.createFormData("file", tmp.name, body)
+            val body = tmp.asRequestBody(mime.toMediaTypeOrNull())
+            MultipartBody.Part.createFormData("file", displayName, body)
         } catch (e: Exception) {
             null
         }
