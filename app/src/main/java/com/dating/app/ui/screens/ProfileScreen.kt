@@ -99,19 +99,6 @@ private fun ProfileContent(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
-        // "我的资料"：编辑入口放在页面顶部，避免埋在底部需要滚动才看得到
-        if (!isOther && onEditProfile != null) {
-            Button(
-                onClick = onEditProfile,
-                modifier = Modifier.fillMaxWidth().height(44.dp)
-            ) {
-                Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("编辑资料")
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-
         // 照片墙（接口同时下发 photos 列表）
         if (!user.photos.isNullOrEmpty()) {
             LazyVerticalGrid(
@@ -179,7 +166,21 @@ private fun ProfileContent(
             }
 
             Spacer(Modifier.height(16.dp))
-            Text("关于我", style = MaterialTheme.typography.titleMedium)
+            // 编辑入口放在"关于我"标题行右侧，仅"我的资料"显示
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("关于我", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.weight(1f))
+                if (!isOther && onEditProfile != null) {
+                    TextButton(onClick = onEditProfile) {
+                        Icon(Icons.Default.Edit, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("编辑")
+                    }
+                }
+            }
             Spacer(Modifier.height(6.dp))
             Text(user.bio ?: "这个人很神秘，什么都没写~", color = MaterialTheme.colorScheme.onSurfaceVariant)
 
