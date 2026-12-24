@@ -68,15 +68,33 @@ fun ConversationListScreen(onOpenConversation: (Conversation) -> Unit) {
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AsyncImage(
-                                model = conv.peerAvatarUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(48.dp).clip(CircleShape)
-                            )
+                            if (!conv.peerAvatarUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = conv.peerAvatarUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(48.dp).clip(CircleShape)
+                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.size(48.dp).clip(CircleShape),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            (conv.peerNickname ?: "?").take(1),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(conv.peerNickname, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    conv.peerNickname ?: "用户${conv.peerId}",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
                                 conv.lastMessage?.let {
                                     Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.bodySmall,

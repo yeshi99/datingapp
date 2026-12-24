@@ -196,7 +196,7 @@ private fun CreateThenChat(peerId: Long, navController: NavController) {
             val resp = RetrofitClient.api.createConversation(mapOf("peerId" to peerId))
             val conv = resp.body()?.data
             if (conv != null) {
-                navController.navigate("chat/${conv.id}/${conv.peerNickname}") {
+                navController.navigate("chat/${conv.id}/${conv.peerNickname ?: "用户${conv.peerId}"}") {
                     popUpTo("chat_new/{peerId}") { inclusive = true }
                 }
             } else {

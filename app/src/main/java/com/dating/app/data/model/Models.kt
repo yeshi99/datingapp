@@ -1,5 +1,7 @@
 package com.dating.app.data.model
 
+import com.google.gson.annotations.SerializedName
+
 /** 用户信息（资料页 / 搜索结果通用） */
 data class User(
     val id: Long,
@@ -22,24 +24,33 @@ data class Photo(
     val createdAt: String?
 )
 
-/** 会话 */
+/** 会话（兼容后端 peerName / avatarUrl 等同义字段） */
 data class Conversation(
     val id: Long,
-    val peerId: Long,
-    val peerNickname: String,
-    val peerAvatarUrl: String?,
-    val lastMessage: String?,
-    val lastMessageTime: String?,
+    @SerializedName(value = "peerId", alternate = ["other_user_id", "peer_id"])
+    val peerId: Long = 0,
+    @SerializedName(value = "peerNickname", alternate = ["peerName", "peer_name", "other_nickname", "other_wxname", "nickname"])
+    val peerNickname: String? = null,
+    @SerializedName(value = "peerAvatarUrl", alternate = ["peerAvatar", "avatarUrl", "avatar", "other_avatar"])
+    val peerAvatarUrl: String? = null,
+    @SerializedName(value = "lastMessage")
+    val lastMessage: String? = null,
+    @SerializedName(value = "lastMessageTime", alternate = ["lastMessageAt"])
+    val lastMessageTime: String? = null,
     val unreadCount: Int = 0
 )
 
 /** 聊天消息 */
 data class Message(
     val id: Long,
-    val conversationId: Long,
-    val senderId: Long,
-    val content: String,
-    val sentAt: String,
+    @SerializedName(value = "conversationId", alternate = ["conversation_id"])
+    val conversationId: Long = 0,
+    @SerializedName(value = "senderId", alternate = ["sender_id"])
+    val senderId: Long = 0,
+    val content: String = "",
+    @SerializedName(value = "sentAt", alternate = ["createdAt", "created_at"])
+    val sentAt: String? = null,
+    @SerializedName(value = "isMine", alternate = ["is_mine"])
     val isMine: Boolean = false
 )
 
