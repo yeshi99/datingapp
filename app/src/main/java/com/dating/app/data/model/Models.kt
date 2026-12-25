@@ -69,7 +69,19 @@ data class PayOrder(
     val status: String           // CREATED / PAID / FAILED / EXPIRED
 )
 
-/** 创建订单响应（真实微信 NATIVE 支付返回 code_url / payUrl） */
+/** 微信 APP 支付调起参数（后端 /v3/pay/transactions/app 下单后 RSA 签名生成） */
+data class AppPayParams(
+    val appid: String = "",
+    val partnerid: String = "",
+    val prepayid: String = "",
+    @com.google.gson.annotations.SerializedName("package")
+    val packageValue: String = "Sign=WXPay",
+    val noncestr: String = "",
+    val timestamp: String = "",
+    val sign: String = ""
+)
+
+/** 创建订单响应：APP 一键拉起返回 appPayParams，降级 NATIVE 返回 payUrl */
 data class CreateOrderResponse(
     @com.google.gson.annotations.SerializedName(value = "orderId", alternate = ["id", "order_id"])
     val orderId: String = "",
@@ -77,7 +89,8 @@ data class CreateOrderResponse(
     val amountFen: Int? = null,
     @com.google.gson.annotations.SerializedName(value = "payUrl", alternate = ["code_url", "codeUrl", "pay_url"])
     val payUrl: String? = null,   // 微信支付二维码链接 weixin://wxpay/bizpayurl?pr=...
-    val payType: String? = null
+    val payType: String? = null,
+    val appPayParams: AppPayParams? = null
 )
 
 /** 注册/登录响应 */

@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.dating.app.data.api.WxPay
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dating.app.data.api.RetrofitClient
@@ -31,6 +32,8 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -41,14 +44,16 @@ import kotlinx.coroutines.launch
  *   GET    /conversations/{conversationId}/messages   拉取历史消息
  *   POST   /conversations/{conversationId}/messages   发送消息（未付费 → HTTP 402）
  *   GET    /users/me/membership                       查询会员状态（isVip）
- *   POST   /pay/orders/                                创建微信 NATIVE 支付订单
+ *   POST   /pay/orders/                                创建微信支付订单（APP 一键拉起 / NATIVE 扫码）
  *   GET    /pay/orders/{orderId}/                      轮询订单支付状态
  *
  * 付费逻辑：
  *   1. 进入聊天页先查 membership.isVip
  *   2. 未付费时：发送请求返回 402 → 弹出付费墙 Dialog
- *   3. 选择套餐 → 后端调用微信支付 v3 生成真实支付二维码（code_url）
- *   4. App 展示二维码，用户微信扫码支付；轮询订单状态为 PAID 后解锁聊天
+ *   3. 选择套餐 → 后端调用微信支付 v3 下单：
+ *      - 已配置开放平台 AppID：返回 appPayParams → OpenSDK 一键拉起微信支付
+ *      - 未配置 AppID：降级返回 code_url → 展示二维码扫码支付
+ *   4. 轮询订单状态为 PAID（并以微信回调结果触发查单）后解锁聊天
  */
 @Composable
 fun ChatScreen(
@@ -58,6 +63,7 @@ fun ChatScreen(
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val context = LocalContext.current
 
     var messages by remember { mutableStateOf<List<Message>>(emptyList()) }
     var input by remember { mutableStateOf("") }
@@ -66,6 +72,7 @@ fun ChatScreen(
     var paying by remember { mutableStateOf(false) }
     var qrPay by remember { mutableStateOf<CreateOrderResponse?>(null) }
     var pollJob by remember { mutableStateOf<Job?>(null) }
+    var wxResultJob by remember { mutableStateOf<Job?>(null) }
     var checkingPayment by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -119,10 +126,56 @@ fun ChatScreen(
             isVip = true
             qrPay = null
             pollJob?.cancel()
+            pollJob = null
+            wxResultJob?.cancel()
+            wxResultJob = null
             RetrofitClient.api.getMessages(conversationId).body()?.data?.let { messages = it }
             return true
         }
         return false
+    }
+
+    /** 启动订单状态轮询；APP 支付时同时监听微信回调结果触发查单 */
+    fun watchOrder(orderId: String, isAppPay: Boolean) {
+        pollJob?.cancel()
+        wxResultJob?.cancel()
+        pollJob = scope.launch pollLoop@ {
+            for (i in 1..100) {
+                if (!isActive) break
+                delay(3000)
+                if (checkOrderPaid(orderId)) return@pollLoop
+            }
+            if (isActive) errorMsg = if (isAppPay) "等待支付确认超时；如已付款请稍后重进聊天页"
+                         else "等待支付超时；如已付款，请点击「我已完成支付」"
+        }
+        if (isAppPay) {
+            wxResultJob = scope.launch {
+                WxPay.result.take(1).collect { code ->
+                    when (code) {
+                        WxPay.ERR_SUCCESS -> {
+                            // 客户端回调不可作为支付成功依据，立即向后端查单确认
+                            delay(800)
+                            try {
+                                if (!checkOrderPaid(orderId)) {
+                                    errorMsg = "支付已提交，正在与服务器确认结果..."
+                                }
+                            } catch (_: Exception) {
+                                errorMsg = "支付已提交，正在与服务器确认结果..."
+                            }
+                        }
+                        WxPay.ERR_CANCEL -> {
+                            errorMsg = "已取消微信支付"
+                            pollJob?.cancel(); pollJob = null
+                        }
+                        else -> {
+                            errorMsg = "微信支付未完成($code)"
+                            pollJob?.cancel(); pollJob = null
+                        }
+                    }
+                    wxResultJob = null
+                }
+            }
+        }
     }
 
     fun doPay(skuId: String) {
@@ -131,27 +184,36 @@ fun ChatScreen(
         errorMsg = null
         scope.launch {
             try {
-                // 1. 创建真实微信支付订单（后端返回微信 code_url）
+                // 1. 创建真实微信支付订单
+                //    配置开放平台 AppID → appPayParams（一键拉起）
+                //    未配置 → payUrl（NATIVE 扫码降级）
                 val orderResp = RetrofitClient.api.createPayOrder(mapOf("skuId" to skuId))
                 val order = orderResp.body()?.data
-                if (order == null || order.payUrl.isNullOrBlank()) {
+                if (order == null || (order.appPayParams == null && order.payUrl.isNullOrBlank())) {
                     val detail = orderResp.errorBody()?.string()?.take(200).orEmpty()
                     errorMsg = "创建微信支付订单失败(${orderResp.code()})" +
                         if (detail.isNotEmpty()) "：$detail" else ""
                     return@launch
                 }
-                // 2. 展示微信扫码支付二维码，并轮询真实支付结果
                 showPaywall = false
-                qrPay = order
-                val job = launch pollLoop@ {
-                    for (i in 1..100) {
-                        if (!isActive) break
-                        delay(3000)
-                        if (checkOrderPaid(order.orderId)) return@pollLoop
+                val params = order.appPayParams
+                if (params != null) {
+                    // 2a. 一键拉起微信支付
+                    val launched = try {
+                        WxPay.isInstalled(context) && WxPay.launch(context, params)
+                    } catch (_: Exception) {
+                        false
                     }
-                    if (qrPay != null) errorMsg = "等待支付超时；如已付款，请点击「我已完成支付」"
+                    if (!launched) {
+                        errorMsg = "拉起微信支付失败，请确认已安装微信后重试"
+                        return@launch
+                    }
+                    watchOrder(order.orderId, isAppPay = true)
+                } else {
+                    // 2b. 降级：展示微信扫码支付二维码并轮询支付结果
+                    qrPay = order
+                    watchOrder(order.orderId, isAppPay = false)
                 }
-                pollJob = job
             } catch (e: Exception) {
                 errorMsg = "支付异常：${e.message}"
             } finally {
@@ -163,6 +225,8 @@ fun ChatScreen(
     fun cancelQrPay() {
         pollJob?.cancel()
         pollJob = null
+        wxResultJob?.cancel()
+        wxResultJob = null
         qrPay = null
     }
 
