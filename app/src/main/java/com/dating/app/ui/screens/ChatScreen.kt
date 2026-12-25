@@ -1,5 +1,11 @@
 package com.dating.app.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,29 +19,36 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dating.app.data.api.RetrofitClient
+import com.dating.app.data.model.CreateOrderResponse
 import com.dating.app.data.model.Message
-import com.dating.app.data.model.PayOrder
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * 功能 4（下）：聊天页 + 付费墙
+ * 功能 4（下）：聊天页 + 付费墙（真实微信支付）
  *
  * 后端接口：
  *   GET    /conversations/{conversationId}/messages   拉取历史消息
  *   POST   /conversations/{conversationId}/messages   发送消息（未付费 → HTTP 402）
  *   GET    /users/me/membership                       查询会员状态（isVip）
- *   POST   /pay/orders                                创建支付订单
- *   POST   /pay/orders/{orderId}/mock-pay             模拟支付（联调用）
- *   GET    /pay/orders/{orderId}                      轮询订单支付状态
+ *   POST   /pay/orders/                                创建微信 NATIVE 支付订单
+ *   GET    /pay/orders/{orderId}/                      轮询订单支付状态
  *
  * 付费逻辑：
  *   1. 进入聊天页先查 membership.isVip
  *   2. 未付费时：发送请求返回 402 → 弹出付费墙 Dialog
- *   3. 付费墙中创建订单 → 调起收银台（真实项目）/ 模拟支付（联调）
- *   4. 轮询订单状态为 PAID 后刷新 isVip，解锁聊天
+ *   3. 选择套餐 → 后端调用微信支付 v3 生成真实支付二维码（code_url）
+ *   4. App 展示二维码，用户微信扫码支付；轮询订单状态为 PAID 后解锁聊天
  */
 @Composable
 fun ChatScreen(
@@ -50,8 +63,10 @@ fun ChatScreen(
     var input by remember { mutableStateOf("") }
     var isVip by remember { mutableStateOf<Boolean?>(null) }
     var showPaywall by remember { mutableStateOf(false) }
-    var payStatus by remember { mutableStateOf<PayOrder?>(null) }
     var paying by remember { mutableStateOf(false) }
+    var qrPay by remember { mutableStateOf<CreateOrderResponse?>(null) }
+    var pollJob by remember { mutableStateOf<Job?>(null) }
+    var checkingPayment by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     // 拉取历史消息 + 会员状态
@@ -96,40 +111,59 @@ fun ChatScreen(
         }
     }
 
+    /** 查询后端订单状态；PAID 时解锁聊天并刷新消息 */
+    suspend fun checkOrderPaid(orderId: String): Boolean {
+        val resp = RetrofitClient.api.getPayOrder(orderId)
+        val po = resp.body()?.data ?: return false
+        if (po.status == "PAID") {
+            isVip = true
+            qrPay = null
+            pollJob?.cancel()
+            RetrofitClient.api.getMessages(conversationId).body()?.data?.let { messages = it }
+            return true
+        }
+        return false
+    }
+
     fun doPay(skuId: String) {
+        if (paying) return
         paying = true
+        errorMsg = null
         scope.launch {
             try {
-                // 1. 创建订单
+                // 1. 创建真实微信支付订单（后端返回微信 code_url）
                 val orderResp = RetrofitClient.api.createPayOrder(mapOf("skuId" to skuId))
                 val order = orderResp.body()?.data
-                if (order == null) {
-                    errorMsg = "创建订单失败(${orderResp.code()})"
-                    paying = false
+                if (order == null || order.payUrl.isNullOrBlank()) {
+                    val detail = orderResp.errorBody()?.string()?.take(200).orEmpty()
+                    errorMsg = "创建微信支付订单失败(${orderResp.code()})" +
+                        if (detail.isNotEmpty()) "：$detail" else ""
                     return@launch
                 }
-                // 真实项目：此处用 order.payUrl 拉起微信/支付宝收银台
-                // 联调阶段：直接调模拟支付
-                RetrofitClient.api.mockPay(order.orderId)
-
-                // 2. 轮询订单状态（最多 10 次 × 1s）
-                for (i in 1..10) {
-                    val statusResp = RetrofitClient.api.getPayOrder(order.orderId)
-                    val po = statusResp.body()?.data
-                    payStatus = po
-                    if (po?.status == "PAID") {
-                        isVip = true
-                        showPaywall = false
-                        payStatus = null
-                        break
+                // 2. 展示微信扫码支付二维码，并轮询真实支付结果
+                showPaywall = false
+                qrPay = order
+                val job = launch pollLoop@ {
+                    for (i in 1..100) {
+                        if (!isActive) break
+                        delay(3000)
+                        if (checkOrderPaid(order.orderId)) return@pollLoop
                     }
-                    delay(1000)
+                    if (qrPay != null) errorMsg = "等待支付超时；如已付款，请点击「我已完成支付」"
                 }
+                pollJob = job
             } catch (e: Exception) {
                 errorMsg = "支付异常：${e.message}"
+            } finally {
+                paying = false
             }
-            paying = false
         }
+    }
+
+    fun cancelQrPay() {
+        pollJob?.cancel()
+        pollJob = null
+        qrPay = null
     }
 
     Scaffold(
@@ -216,6 +250,118 @@ fun ChatScreen(
             onDismiss = { if (!paying) showPaywall = false },
             onPay = { doPay(it) }
         )
+    }
+
+    // ===== 真实微信支付二维码 =====
+    qrPay?.let { order ->
+        QrPayDialog(
+            order = order,
+            checking = checkingPayment,
+            onDismiss = { cancelQrPay() },
+            onOpenWechatFailed = { errorMsg = "未检测到微信，请用微信扫一扫二维码" },
+            onCheckNow = {
+                checkingPayment = true
+                scope.launch {
+                    val paid = try {
+                        checkOrderPaid(order.orderId)
+                    } catch (e: Exception) {
+                        errorMsg = "查询支付状态失败：${e.message}"
+                        false
+                    }
+                    if (!paid) errorMsg = "尚未检测到支付成功，请确认已用微信完成扫码付款"
+                    checkingPayment = false
+                }
+            }
+        )
+    }
+}
+
+/** 微信 NATIVE 扫码支付弹窗：展示真实 code_url 生成的二维码 */
+@Composable
+private fun QrPayDialog(
+    order: CreateOrderResponse,
+    checking: Boolean,
+    onDismiss: () -> Unit,
+    onCheckNow: () -> Unit,
+    onOpenWechatFailed: () -> Unit
+) {
+    val context = LocalContext.current
+    val qrBitmap = remember(order.payUrl) { generateQrBitmap(order.payUrl.orEmpty(), 512) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("微信扫码支付") },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                order.amount?.let {
+                    Text(
+                        "应付金额：¥$it",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (qrBitmap != null) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = androidx.compose.ui.graphics.Color.White) {
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "微信支付二维码",
+                            modifier = Modifier.size(220.dp).padding(8.dp)
+                        )
+                    }
+                } else {
+                    Text("二维码生成失败，请点击下方按钮打开微信支付",
+                        color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "请使用微信「扫一扫」完成支付，支付成功后自动解锁聊天",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(order.payUrl)))
+                    } catch (_: ActivityNotFoundException) {
+                        onOpenWechatFailed()
+                    }
+                }) { Text("在微信中打开支付链接") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onCheckNow, enabled = !checking) {
+                Text(if (checking) "查询中..." else "我已完成支付")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消支付") }
+        }
+    )
+}
+
+/** 用 ZXing 将微信 code_url 编码为二维码 Bitmap */
+private fun generateQrBitmap(content: String, size: Int): Bitmap? {
+    if (content.isBlank()) return null
+    return try {
+        val hints = mapOf(
+            EncodeHintType.CHARACTER_SET to "UTF-8",
+            EncodeHintType.MARGIN to 1
+        )
+        val bits = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+        for (x in 0 until size) {
+            for (y in 0 until size) {
+                bitmap.setPixel(x, y, if (bits[x, y]) Color.BLACK else Color.WHITE)
+            }
+        }
+        bitmap
+    } catch (_: Exception) {
+        null
     }
 }
 

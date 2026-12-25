@@ -174,13 +174,7 @@ interface ApiService {
         @Body body: Map<String, String>   // {"skuId": "vip_month"}
     ): Response<ApiResponse<CreateOrderResponse>>
 
-    /** 模拟支付（联调用）：POST /pay/orders/{orderId}/mock-pay/ */
-    @POST("pay/orders/{orderId}/mock-pay/")
-    suspend fun mockPay(
-        @Path("orderId") orderId: String
-    ): Response<ApiResponse<PayOrder>>
-
-    /** 查询订单支付状态：GET /pay/orders/{orderId}/ */
+    /** 查询订单支付状态：GET /pay/orders/{orderId}/（真实微信支付轮询，已移除 mock-pay） */
     @GET("pay/orders/{orderId}/")
     suspend fun getPayOrder(
         @Path("orderId") orderId: String

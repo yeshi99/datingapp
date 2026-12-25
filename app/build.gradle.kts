@@ -67,6 +67,9 @@ dependencies {
     // 图片加载（照片墙 / 聊天图片）
     implementation("io.coil-kt:coil-compose:2.6.0")
 
+    // 微信支付二维码生成（NATIVE 扫码支付）
+    implementation("com.google.zxing:core:3.5.3")
+
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

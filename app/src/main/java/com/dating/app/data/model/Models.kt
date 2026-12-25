@@ -69,11 +69,15 @@ data class PayOrder(
     val status: String           // CREATED / PAID / FAILED / EXPIRED
 )
 
-/** 创建订单响应 */
+/** 创建订单响应（真实微信 NATIVE 支付返回 code_url / payUrl） */
 data class CreateOrderResponse(
-    val orderId: String,
-    val amountFen: Int,
-    val payUrl: String? = null   // 收银台链接（微信/支付宝拉起）
+    @com.google.gson.annotations.SerializedName(value = "orderId", alternate = ["id", "order_id"])
+    val orderId: String = "",
+    val amount: String? = null,
+    val amountFen: Int? = null,
+    @com.google.gson.annotations.SerializedName(value = "payUrl", alternate = ["code_url", "codeUrl", "pay_url"])
+    val payUrl: String? = null,   // 微信支付二维码链接 weixin://wxpay/bizpayurl?pr=...
+    val payType: String? = null
 )
 
 /** 注册/登录响应 */
